@@ -1,0 +1,49 @@
+name: Sync data from canirunlocal.si
+
+on:
+  schedule:
+    # Mondays 07:17 UTC (about 2:17 AM ET)
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-data
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download public JSON files
+        run: |
+          set -euo pipefail
+          for f in models.json runtimes.json; do
+            curl -fsSL --retry 3 -o "data/$f.tmp" "https://canirunlocal.si/$f"
+            node -e "JSON.parse(require('fs').readFileSync('data/$f.tmp','utf8'))"
+            mv "data/$f.tmp" "data/$f"
+          done
+
+      - name: Rebuild hardware.json from the live site's hardware list
+        run: node scripts/extract_hardware.mjs
+
+      - name: Commit if anything changed
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- data/; then
+            echo "No data changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          git commit -m "Sync data from canirunlocal.si ($(date -u +%Y-%m-%d))"
+          git push
